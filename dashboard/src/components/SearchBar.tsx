@@ -11,13 +11,24 @@ type Props = { label: string; large?: boolean; shortcut?: boolean } & (
   | { onAuthor?: never; onVenue: (venue: Venue) => void; excludeVenue?: string }
 )
 
+type SearchState = { query: string; hits?: Hit[]; error?: boolean }
+
+export function searchAnnouncement(shown: boolean, text: string, query: string, state: SearchState): string {
+  // Announce only the debounced search for the current text, not each keystroke.
+  if (!shown || query !== text.trim()) return ''
+  if (state.query !== query) return 'Searching'
+  if (state.error || !state.hits) return '' // The existing alert announces errors.
+  const n = state.hits.length
+  return n === 0 ? 'Nothing found. Try fewer words or another spelling.' : `${n} ${n === 1 ? 'result' : 'results'} found.`
+}
+
 /** Global search links to records. A filter returns the chosen researcher or venue. */
 export function SearchBar({ onAuthor, onVenue, excludeVenue, label, large = false, shortcut = false }: Props) {
   const mode = onAuthor ? 'author' : onVenue ? 'venue' : 'all'
   const [text, setText] = useState('')
   const [open, setOpen] = useState(false)
   const [activeKey, setActiveKey] = useState<string>()
-  const [state, setState] = useState<{ query: string; hits?: Hit[]; error?: boolean }>({ query: '' })
+  const [state, setState] = useState<SearchState>({ query: '' })
   const query = useDebouncedValue(text.trim())
   const input = useRef<HTMLInputElement>(null)
   const id = useId()
@@ -36,6 +47,7 @@ export function SearchBar({ onAuthor, onVenue, excludeVenue, label, large = fals
   // Keep the keyboard selection when a repeated query refreshes the same results.
   const active = hits.findIndex(hit => hit.key === activeKey)
   const shown = open && text.trim().length >= 2
+  const announcement = searchAnnouncement(shown, text, query, state)
 
   const choose = (hit: Hit) => {
     setOpen(false)
@@ -79,9 +91,10 @@ export function SearchBar({ onAuthor, onVenue, excludeVenue, label, large = fals
         }}
       />
       {shortcut && <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd>}
+      <span className="sr-only" role="status">{announcement}</span>
       {shown && (
         <div className="search-results" id={`${id}-list`} role="listbox" aria-label={label} onMouseDown={e => e.preventDefault()}>
-          {!ready && <p className="note" role="status">Searching</p>}
+          {!ready && <p className="note">Searching</p>}
           {ready && state.error && <p className="note" role="alert">Search did not work. Check that the backend is running, then type again.</p>}
           {ready && state.hits && !hits.length && <p className="note">Nothing found. Try fewer words or another spelling.</p>}
           {hits.map((hit, i) => {
