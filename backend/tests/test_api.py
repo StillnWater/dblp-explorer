@@ -231,6 +231,44 @@ class IntelligenceAPI(TestCase):
             self.assertEqual([r['title'] for r in unified['papers']], ['Éva Côté article'])
             self.assertEqual([r['publication_id'] for r in search('search', 'Éva Côté')['papers']], [100])
 
+    def test_researcher_catalog_sorts_names_without_accents_or_case(self):
+        # Duplicate spellings are inserted in reverse ID order to check the tie-breaker.
+        rows = [(33, 'Öz Catalog', 4), (30, 'Öz Catalog', 4),
+                (31, 'Oz Catalog', 4), (32, 'oz catalog', 2),
+                (34, 'Paul Catalog', 7), (35, 'Ümit Catalog', 3),
+                (36, 'Uma Catalog', 5), (37, 'Zed Catalog', 1)]
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.executemany('INSERT INTO author_stats VALUES (?, ?, ?)', rows)
+
+        for order, expected in (
+            ('asc', [3, 31, 32, 30, 33, 34, 1, 2, 4, 36, 35, 37]),
+            ('desc', [37, 35, 36, 4, 1, 2, 34, 30, 33, 32, 31, 3]),
+        ):
+            with self.subTest(sort='name', order=order):
+                url = f'/api/authors/catalog?sort_by=name&order={order}'
+                full = self.get(url)
+                self.assertEqual(full['total'], len(expected))
+                self.assertEqual([r['author_id'] for r in full['items']], expected)
+                names = {r['author_id']: r['name'] for r in full['items']}
+                self.assertEqual({i: names[i] for i, _, _ in rows}, {i: n for i, n, _ in rows})
+
+                paged = []
+                for offset in range(0, len(expected), 3):
+                    page = self.get(url + f'&limit=3&offset={offset}')
+                    self.assertEqual(page['total'], len(expected))
+                    paged.extend(r['author_id'] for r in page['items'])
+                self.assertEqual(paged, expected)
+                self.assertEqual(self.get(url + f'&offset={len(expected)}')['items'], [])
+
+        for order, expected in (
+            ('asc', [37, 32, 35, 30, 31, 33, 36, 34]),
+            ('desc', [34, 36, 30, 31, 33, 35, 32, 37]),
+        ):
+            with self.subTest(sort='papers', order=order):
+                page = self.get(f'/api/authors/catalog?q=Catalog&sort_by=papers&order={order}')
+                self.assertEqual(page['total'], len(expected))
+                self.assertEqual([r['author_id'] for r in page['items']], expected)
+
     def test_researcher_catalog_filters_by_most_frequent_topic(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("""INSERT INTO author_momentum (author_id, primary_topic)
