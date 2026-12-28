@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from datetime import date
 from unittest import TestCase, main
 from unittest.mock import patch
+from urllib.parse import urlencode
 import duckdb
 from fastapi.testclient import TestClient
 from backend.app.main import app
@@ -147,6 +148,71 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual([r[key] for r in self.get(url + 'rEeD')], expected)
                 self.assertEqual([r[key] for r in self.get(url + 'REED&limit=2')], expected[:2])
                 self.assertEqual([r[key] for r in self.get(url + 'r%25_')], [15])
+
+    def test_accent_insensitive_name_searches(self):
+        # Exact spellings have fewer papers than the prefix and substring matches.
+        rows = [(20, 'Éva Côté', 1), (21, 'Eva Cote', 2),
+                (22, 'Éva Côté Junior', 10), (23, 'Alex Éva Côté', 12),
+                (24, 'E\u0301va Co\u0302te\u0301', 3),
+                (25, 'É!%_Lab', 4), (26, 'É!x_Lab', 8),
+                (27, 'É!%yLab', 9), (28, 'É%_Lab', 11)]
+        names = {i: n for i, n, _ in rows}
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.executemany('INSERT INTO author_stats VALUES (?, ?, ?)', rows)
+            db.executemany('INSERT INTO venues VALUES (?, ?)', [(i, n) for i, n, _ in rows])
+            db.executemany('INSERT INTO venue_stats VALUES (?, ?)', [(n, p) for _, n, p in rows])
+            db.execute("INSERT INTO publications VALUES (100, 2020, 20, 'article', 'Éva Côté article', 'test/accent')")
+
+        def search(route, q, **params):
+            return self.get(f'/api/{route}?' + urlencode(dict(q=q, **params)))
+
+        expected_all = [23, 22, 24, 21, 20]
+        for spelling, expected_suggest in (
+            ('Eva Cote', [21, 24, 20, 22]),
+            ('éVA CÔTÉ', [20, 24, 21, 22]),
+            ('E\u0301va Co\u0302te\u0301', [24, 21, 20, 22]),
+        ):
+            for route, key, expected in (
+                ('authors/search', 'author_id', expected_all),
+                ('venues/search', 'venue_id', expected_all),
+                ('authors/suggest', 'author_id', expected_suggest),
+                ('authors/catalog', 'author_id', expected_all),
+            ):
+                with self.subTest(route=route, spelling=spelling):
+                    result = search(route, spelling)
+                    if route.endswith('/catalog'):
+                        self.assertEqual(result['total'], len(expected))
+                        result = result['items']
+                    self.assertEqual([(r[key], r['name']) for r in result],
+                                     [(i, names[i]) for i in expected])
+
+        # A prefix still uses the previous publication count / ID ordering.
+        with self.subTest(route='authors/suggest', spelling='Eva cot'):
+            self.assertEqual([r['author_id'] for r in search('authors/suggest', 'Eva cot')],
+                             [22, 24, 21, 20])
+        # Folding must not change the meaning of escaped punctuation.
+        for spelling in ('e!%_', 'é!%_'):
+            for route in ('authors/search', 'authors/suggest', 'authors/catalog', 'venues/search'):
+                with self.subTest(route=route, spelling=spelling):
+                    result = search(route, spelling)
+                    if route.endswith('/catalog'):
+                        self.assertEqual(result['total'], 1)
+                        result = result['items']
+                    self.assertEqual([r['name'] for r in result], [names[25]])
+
+        with self.subTest(route='authors/catalog', paging=True):
+            page = search('authors/catalog', 'Eva Cote', limit=2, offset=1, min_publications=3)
+            self.assertEqual((page['total'], page['limit'], page['offset']), (3, 2, 1))
+            self.assertEqual([r['author_id'] for r in page['items']], [22, 24])
+
+        # The search dialog delegates to the same author and venue searches.
+        unified = search('search', 'Eva Cote')
+        with self.subTest(route='search'):
+            self.assertEqual([r['author_id'] for r in unified['authors']], expected_all)
+            self.assertEqual([r['venue_id'] for r in unified['venues']], expected_all)
+        # Paper title matching is intentionally unaffected.
+        self.assertEqual(unified['papers'], [])
+        self.assertEqual([r['publication_id'] for r in search('search', 'Éva Côté')['papers']], [100])
 
     def test_researcher_catalog_filters_by_most_frequent_topic(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:

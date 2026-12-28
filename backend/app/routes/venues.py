@@ -16,7 +16,7 @@ def top(limit: int = Query(20, ge=1, le=100), sort: Literal['papers', 'name'] = 
 
 @router.get('/search', response_model=list[Venue])
 def search(q: str = Query(min_length=2, max_length=120), limit: int = Query(20, ge=1, le=50)):
-    return query("SELECT v.venue_id, v.name, s.publication_count AS papers FROM venues v JOIN venue_stats s USING(name) WHERE v.name ILIKE ? ESCAPE '!' ORDER BY papers DESC, v.venue_id LIMIT ?", (search_term(q), limit))
+    return query("SELECT v.venue_id, v.name, s.publication_count AS papers FROM venues v JOIN venue_stats s USING(name) WHERE strip_accents(v.name) ILIKE strip_accents(?) ESCAPE '!' ORDER BY papers DESC, v.venue_id LIMIT ?", (search_term(q), limit))
 
 
 @router.get('/growth', response_model=GrowthPage)

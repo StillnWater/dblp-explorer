@@ -20,7 +20,7 @@ def top(limit: int = Query(20, ge=1, le=100)):
 
 @router.get('/search', response_model=list[Author])
 def search(q: str = Query(min_length=2, max_length=120), limit: int = Query(20, ge=1, le=50)):
-    return query("SELECT author_id, name, publication_count AS papers FROM author_stats WHERE name ILIKE ? ESCAPE '!' ORDER BY papers DESC, author_id LIMIT ?", (search_term(q), limit))
+    return query("SELECT author_id, name, publication_count AS papers FROM author_stats WHERE strip_accents(name) ILIKE strip_accents(?) ESCAPE '!' ORDER BY papers DESC, author_id LIMIT ?", (search_term(q), limit))
 
 
 @router.get('/suggest', response_model=list[Author])
@@ -29,9 +29,11 @@ def suggest(q: str = Query(min_length=1, max_length=120), limit: int = Query(8, 
     value = q.strip().replace('!', '!!').replace('%', '!%').replace('_', '!_')
     return query("""SELECT author_id, name, publication_count AS papers
         FROM author_stats
-        WHERE name ILIKE ? ESCAPE '!'
-        ORDER BY CASE WHEN lower(name) = lower(?) THEN 0 ELSE 1 END, papers DESC, author_id
-        LIMIT ?""", (f'{value}%', q.strip(), limit))
+        WHERE strip_accents(name) ILIKE strip_accents(?) ESCAPE '!'
+        ORDER BY CASE WHEN lower(name) = lower(?) THEN 0
+                      WHEN lower(strip_accents(name)) = lower(strip_accents(?)) THEN 1
+                      ELSE 2 END, papers DESC, author_id
+        LIMIT ?""", (f'{value}%', q.strip(), q.strip(), limit))
 
 
 @router.get('/catalog', response_model=ResearcherCatalogPage)
@@ -50,7 +52,7 @@ def catalog(
     params: list[object] = [min_publications]
 
     if q and q.strip():
-        clauses.append("a.name ILIKE ? ESCAPE '!'")
+        clauses.append("strip_accents(a.name) ILIKE strip_accents(?) ESCAPE '!'")
         params.append(search_term(q.strip()))
     if career_stage != 'All':
         clauses.append('m.career_stage = ?')
