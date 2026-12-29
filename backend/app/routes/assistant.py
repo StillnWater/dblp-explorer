@@ -962,20 +962,26 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             start, end = _year_bounds(q[collaborator_match.end('author'):])
             return _collaborator_answer(name, limit=min(limit, 10), year_from=start, year_to=end)
 
-        compare_match = re.search(
-            r'^\s*compare\s+(?:(authors?|researchers?|venues?)\s+)?(.+?)\s+(?:vs\.?|and)\s+(.+?)'
-            + _YEAR_PHRASE + r'[?!.]*\s*$', q, re.I)
+        compare_suffix = r'(?P<right>.+?)' + _YEAR_PHRASE + r'[?!.]*\s*'
+        compare_match = re.fullmatch(
+            r'\s*compare\s+(?:(?P<kind>authors?|researchers?|venues?)\s+)?'
+            r'(?P<left>.+?)\s+(?:vs\.?|and|with)\s+' + compare_suffix, q, re.I)
+        if not compare_match:
+            # Without an explicit comparison verb, "and" and "with" are not separators.
+            compare_match = re.fullmatch(
+                r'\s*(?P<left>.+?)\s+vs\.?\s+' + compare_suffix, q, re.I)
         kind = None
         if compare_match:
-            names = [part.strip().strip('“”\"\'') for part in (compare_match.group(2), compare_match.group(3))]
-            if compare_match.group(1):
-                kind = 'venue' if compare_match.group(1).lower().startswith('venue') else 'author'
+            names = [part.strip().strip('“”\"\'') for part in compare_match.group('left', 'right')]
+            requested_kind = compare_match.groupdict().get('kind')
+            if requested_kind:
+                kind = 'venue' if requested_kind.lower().startswith('venue') else 'author'
             else:
                 kind, error = _comparison_kind(names)
                 if error:
                     return error
         if kind:
-            year_from, year_to = _year_bounds(q[compare_match.end(3):])
+            year_from, year_to = _year_bounds(q[compare_match.end('right'):])
             entities = []
             for name in names:
                 found, error = _resolve(kind, name)

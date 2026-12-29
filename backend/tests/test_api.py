@@ -1392,6 +1392,28 @@ class IntelligenceAPI(TestCase):
                         expected = [0, 1] if 'Venue' in names else [0, 0]
                         self.assertEqual(calc['result']['counts'], expected)
 
+    def test_assistant_compare_with_and_bare_vs_match_compare_and(self):
+        for kind, left, right in (('venues', 'New Venue', 'Test Journal'),
+                                  ('researchers', 'New Researcher', 'Solo Researcher')):
+            for period in ('', ' in 2000', ' between 2000 and 2005'):
+                expected = self.ask(f'Compare {left} and {right}{period}?')
+                self.assertEqual(expected['status'], 'answered', expected)
+                for wording in (f'Compare {left} with {right}', f'Compare {kind} {left} with {right}',
+                                f'{left} vs {right}', f'{left} VS. {right}'):
+                    question = f'{wording}{period}?'
+                    with self.subTest(question=question):
+                        answer = self.ask(question)
+                        for field in ('status', 'answer', 'sources', 'calculations'):
+                            self.assertEqual(answer[field], expected[field], (question, field))
+
+    def test_assistant_requires_compare_for_and_and_with(self):
+        for separator in ('and', 'with'):
+            question = f'New Venue {separator} Test Journal?'
+            with self.subTest(question=question):
+                answer = self.ask(question)
+                self.assertNotEqual(answer['status'], 'answered', answer)
+                self.assertFalse(answer['calculations'], answer)
+
     def test_assistant_compares_names_without_their_kind(self):
         with duckdb.connect(str(self.use_fixture_copy())) as db:
             db.execute("UPDATE authors SET name='Example Author 0001' WHERE author_id=1")
