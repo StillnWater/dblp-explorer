@@ -1185,6 +1185,49 @@ class IntelligenceAPI(TestCase):
                 self.assertEqual(calc['result']['publication_count'], count)
                 self.assertEqual(calc['filters']['venue_id'], 2)
 
+    def test_author_venue_count_accepts_year_before_or_after_venue(self):
+        for period, count, bounds in (
+                (f'in {self.end}', 1, {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                (f'between {self.start} and {self.end}', 1,
+                 {'year_from_inclusive': self.start, 'year_to_inclusive': self.end}),
+                (f'since {self.end}', 3, {'year_from_inclusive': self.end}),
+                (f'in {self.start}–{self.end}', 1,
+                 {'year_from_inclusive': self.start, 'year_to_inclusive': self.end})):
+            with self.subTest(period=period):
+                expected = self.ask(f'How many papers did New Researcher publish in New Venue {period}?')
+                self.assertEqual(expected['status'], 'answered', expected)
+                actual = self.ask(f'How many papers did New Researcher publish {period} in New Venue?')
+                for key in ('status', 'answer', 'sources', 'calculations'):
+                    self.assertEqual(actual[key], expected[key])
+                self.assertEqual([s['href'] for s in actual['sources']], ['/authors/3', '/venues/2'])
+                self.assertEqual(actual['calculations'][0]['result']['publication_count'], count)
+                self.assertEqual(actual['calculations'][0]['filters'], {'entity_id': 3, 'venue_id': 2, **bounds})
+
+    def test_author_venue_count_does_not_use_years_in_venue_names(self):
+        path = self.use_fixture_copy()
+        for name in ('2005 Workshop', 'Workshop in 2005 Proceedings', 'Workshop in 2005'):
+            with self.subTest(venue=name):
+                # Also retain a distinct shorter name, so the literal trailing
+                # year is not mistaken for a filter on a different venue.
+                with duckdb.connect(str(path)) as db:
+                    db.execute('UPDATE venues SET name = ? WHERE venue_id = 2', (name,))
+                    db.execute("UPDATE venues SET name = 'Workshop' WHERE venue_id = 3")
+                clear_cache()
+                _answer_cache.clear()
+                for question, count, bounds in (
+                    (f'How many papers did New Researcher publish in {name}?', 3, {}),
+                    (f'How many papers did New Researcher publish in {name} in {self.end}?', 1,
+                     {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                    (f'How many papers did New Researcher publish in {self.end} in {name}?', 1,
+                     {'year_from_inclusive': self.end, 'year_to_inclusive': self.end}),
+                ):
+                    with self.subTest(question=question):
+                        answer = self.ask(question)
+                        self.assertEqual(answer['status'], 'answered', answer)
+                        self.assertEqual([s['href'] for s in answer['sources']], ['/authors/3', '/venues/2'])
+                        self.assertEqual(answer['calculations'][0]['result']['publication_count'], count)
+                        self.assertEqual(answer['calculations'][0]['filters'], {'entity_id': 3, 'venue_id': 2, **bounds})
+
     def test_assistant_resolves_author_and_venue_separately(self):
         for author, venue, missing in [('Unknown Person', 'New Venue', 'Unknown Person'),
                                        ('New Researcher', 'Unknown Venue', 'Unknown Venue')]:
