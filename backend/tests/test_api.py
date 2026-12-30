@@ -1406,6 +1406,13 @@ class IntelligenceAPI(TestCase):
                         for field in ('status', 'answer', 'sources', 'calculations'):
                             self.assertEqual(answer[field], expected[field], (question, field))
 
+    def test_assistant_compares_a_name_that_contains_with(self):
+        with duckdb.connect(str(self.use_fixture_copy())) as db:
+            db.execute("UPDATE authors SET name='Example With Name' WHERE author_id=5")
+        answer = self.ask('Compare Example With Name and New Researcher')
+        self.assertEqual(answer['status'], 'answered', answer)
+        self.assertEqual([s['href'] for s in answer['sources']], ['/authors/5', '/authors/3'])
+
     def test_assistant_requires_compare_for_and_and_with(self):
         for separator in ('and', 'with'):
             question = f'New Venue {separator} Test Journal?'

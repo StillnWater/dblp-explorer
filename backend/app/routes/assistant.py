@@ -963,9 +963,14 @@ def _execute_query_uncached(req: AssistantQueryRequest):
             return _collaborator_answer(name, limit=min(limit, 10), year_from=start, year_to=end)
 
         compare_suffix = r'(?P<right>.+?)' + _YEAR_PHRASE + r'[?!.]*\s*'
-        compare_match = re.fullmatch(
-            r'\s*compare\s+(?:(?P<kind>authors?|researchers?|venues?)\s+)?'
-            r'(?P<left>.+?)\s+(?:vs\.?|and|with)\s+' + compare_suffix, q, re.I)
+        # "With" is tried last, because it can be part of a name, as in "Therese With Berge".
+        # The "and" of "between 2000 and 2005" does not separate two names.
+        for separator in (r'(?:vs\.?|(?<!between \d{4} )and)', 'with'):
+            compare_match = re.fullmatch(
+                r'\s*compare\s+(?:(?P<kind>authors?|researchers?|venues?)\s+)?'
+                rf'(?P<left>.+?)\s+{separator}\s+' + compare_suffix, q, re.I)
+            if compare_match:
+                break
         if not compare_match:
             # Without an explicit comparison verb, "and" and "with" are not separators.
             compare_match = re.fullmatch(
